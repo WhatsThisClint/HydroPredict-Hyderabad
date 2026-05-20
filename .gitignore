@@ -17,5 +17,6 @@ htmlcov/
 .streamlit/secrets.toml
 
 *.log
+backtest_*.csv
 .DS_Store
 Thumbs.db

@@ -13,7 +13,8 @@ Repository: [github.com/WhatsThisClint/HydroPredict-Hyderabad](https://github.co
 - Computes cumulative net water balance as a simple groundwater recharge/deficit proxy.
 - Shows an interactive station map with rainfall, evaporation, and water-balance summaries.
 - Plots historical rainfall, evaporation, and cumulative water-balance trends.
-- Runs TimesFM 2.5 zero-shot forecasts for rainfall, evaporation, net water balance, and temperature variables.
+- Runs TimesFM 2.5 zero-shot forecasts and compares them with seasonal and persistence baselines.
+- Offers a validation-weighted ensemble strategy to reduce blind trust in any single method.
 - Fetches a live 10-day ECMWF IFS forecast for precipitation and daily min/max temperature at the selected station.
 
 ## What This Project Is Not
@@ -24,7 +25,7 @@ This is a visualization and decision-support tool, not a full groundwater simula
 
 1. **Overview & Geospatial Map**: station map, station-level metrics, and network summary table.
 2. **Historical Hydrology & Storage**: rolling rainfall/evaporation trends and cumulative net water-balance proxy.
-3. **TimesFM 2.5 Zero-Shot Forecasting**: on-demand probabilistic forecast with median, 10th percentile, and 90th percentile outputs.
+3. **TimesFM 2.5 Zero-Shot Forecasting**: on-demand forecast plus a recent validation comparison against baseline methods.
 4. **ECMWF Weather Forecast**: live 10-day precipitation and temperature forecast via Open-Meteo.
 5. **Hydrological Insights**: plain-language notes about monsoon recharge patterns and station-level behavior.
 
@@ -81,10 +82,12 @@ Open that URL in your browser.
 2. Choose the variable to forecast.
 3. Adjust the forecast horizon and historical context window.
 4. Explore the map and historical tabs first.
-5. Open the TimesFM tab and click **Run TimesFM Forecast** when you want to load the model and generate predictions.
+5. Open the TimesFM tab and click **Run Forecast & Backtest** when you want to load the model, compare strategies, and generate predictions.
 6. Open the ECMWF tab to view the live 10-day weather forecast for the selected station.
 
 The TimesFM model is loaded only when you click the forecast button. This keeps the dashboard usable even on machines where the model download has not happened yet.
+
+The default strategy is **Validation-weighted ensemble**. It compares TimesFM, seasonal climatology, and persistence on a recent holdout window, then blends the methods using recent validation accuracy. You can still choose TimesFM-only or either baseline in the sidebar.
 
 ## First TimesFM Run
 
@@ -123,7 +126,7 @@ The included workbook contains these station sheets:
 
 Each sheet currently has 1,461 daily rows from `2022-01-01` through `2025-12-31` with no missing values in the checked copy.
 
-See [Data And Model Notes](docs/DATA_AND_MODEL_NOTES.md) for the field dictionary, engineered features, and interpretation limits.
+See [Data And Model Notes](docs/DATA_AND_MODEL_NOTES.md) for the field dictionary, engineered features, and interpretation limits. See [Prediction Audit](docs/PREDICTION_AUDIT.md) for what the forecast is doing and how the validation strategy behaves.
 
 ## Project Structure
 
@@ -138,7 +141,10 @@ See [Data And Model Notes](docs/DATA_AND_MODEL_NOTES.md) for the field dictionar
 +-- .streamlit/config.toml                   # Streamlit theme and server settings
 +-- docs/
 |   +-- DATA_AND_MODEL_NOTES.md
+|   +-- PREDICTION_AUDIT.md
 |   +-- TROUBLESHOOTING.md
++-- scripts/
+|   +-- backtest_forecasts.py
 +-- LICENSE
 +-- README.md
 ```
@@ -155,6 +161,12 @@ python -m streamlit run app.py
 ```
 
 `forecast_engine.py` loads TimesFM and runs a small dummy forecast, so it may download model weights on first use.
+
+To run the historical forecast audit:
+
+```powershell
+python scripts\backtest_forecasts.py
+```
 
 ## Troubleshooting
 

@@ -64,6 +64,20 @@ The model is loaded through Hugging Face `transformers` only when the user click
 
 TimesFM is used zero-shot, meaning the app does not fine-tune the model on this dataset.
 
+## Forecast Strategies
+
+The forecast tab supports several strategies:
+
+| Strategy | Meaning |
+| --- | --- |
+| `timesfm` | Raw TimesFM 2.5 median forecast. |
+| `seasonal` | Day-of-year historical average using nearby calendar dates. |
+| `persistence` | Repeats the most recent observed value. |
+| `auto_mae` | Chooses the raw candidate with the best recent validation MAE. |
+| `validation_weighted_ensemble` | Blends TimesFM, seasonal, and persistence using inverse validation MAE, with recent bias correction. |
+
+The validation table in the app is there because no single strategy is best for every variable. TimesFM can capture daily shape well, while seasonal or ensemble methods can be more stable for cumulative rainfall or water-balance totals.
+
 ## ECMWF Weather Forecast
 
 The weather tab queries Open-Meteo for the ECMWF IFS 0.25 degree model. It fetches:

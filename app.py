@@ -161,11 +161,25 @@ context_length = st.sidebar.slider(
     step=32
 )
 
+strategy_options = {
+    'ensemble': 'Validation-weighted ensemble',
+    'timesfm': 'TimesFM only',
+    'auto_mae': 'Auto-select recent best MAE',
+    'seasonal': 'Seasonal climatology baseline',
+    'persistence': 'Persistence baseline'
+}
+forecast_strategy = st.sidebar.selectbox(
+    "Forecast Strategy",
+    options=list(strategy_options.keys()),
+    format_func=lambda x: strategy_options[x],
+    index=0
+)
+
 st.sidebar.divider()
 st.sidebar.info(
-    "**TimesFM 2.5 (200M)**\n\n"
-    "Google's decoder-only foundation time series model can run zero-shot to predict future values. "
-    "Uncertainty bands represent the 10th and 90th percentiles."
+    "**Forecasting Stack**\n\n"
+    "TimesFM is compared with seasonal and persistence baselines on a recent holdout window. "
+    "The ensemble strategy blends the candidates using recent validation accuracy."
 )
 
 # Fetch selected station's DataFrame and Metadata
@@ -334,27 +348,29 @@ with tab2:
 
 # ================= TAB 3: TIMESFM FORECASTING =================
 with tab3:
-    st.markdown("<div class='section-title'>Zero-Shot TimesFM 2.5 Predictions</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section-title'>Forecasting With Recent Validation</div>", unsafe_allow_html=True)
 
     st.markdown(
         f"Predicting the future **{forecast_horizon} days** of **{variable_options[selected_var_col]}** at **{station_meta['name']}** "
-        f"using the past **{context_length} days** of historical records as context."
+        f"using **{strategy_options[forecast_strategy]}**. TimesFM and baseline methods are scored on recent history before the forecast is shown."
     )
 
-    forecast_key = (selected_station_id, selected_var_col, forecast_horizon, context_length)
+    forecast_key = (selected_station_id, selected_var_col, forecast_horizon, context_length, forecast_strategy)
     if st.session_state.get("forecast_key") != forecast_key:
         st.session_state.pop("forecast_results", None)
 
-    if st.button("Run TimesFM Forecast", type="primary"):
+    if st.button("Run Forecast & Backtest", type="primary"):
         history_data = df[selected_var_col].values
         try:
             with st.spinner("Loading Google TimesFM 2.5 weights... (This may take a moment on first launch)"):
                 forecaster = get_forecaster()
-            with st.spinner("Executing zero-shot forecasting..."):
-                st.session_state["forecast_results"] = forecaster.forecast(
+            with st.spinner("Running forecast candidates and recent validation..."):
+                st.session_state["forecast_results"] = forecaster.forecast_with_validation(
                     history=history_data,
+                    history_dates=df['date'],
                     horizon=forecast_horizon,
-                    context_len=context_length
+                    context_len=context_length,
+                    strategy=forecast_strategy
                 )
                 st.session_state["forecast_key"] = forecast_key
         except Exception as e:
@@ -362,7 +378,7 @@ with tab3:
 
     forecast_results = st.session_state.get("forecast_results")
     if forecast_results is None:
-        st.info("Set the station, variable, and forecast parameters, then run the TimesFM forecast.")
+        st.info("Set the station, variable, and forecast strategy, then run the forecast and recent backtest.")
     else:
         # Format and visualize the forecast
         hist_ctx = forecast_results['historical_context']
@@ -374,6 +390,36 @@ with tab3:
         last_date = df['date'].iloc[-1]
         history_dates = [last_date - timedelta(days=i) for i in range(len(hist_ctx)-1, -1, -1)]
         forecast_dates = [last_date + timedelta(days=i) for i in range(1, len(median_pred) + 1)]
+
+        method_labels = {
+            'timesfm': 'TimesFM 2.5',
+            'seasonal': 'Seasonal climatology',
+            'persistence': 'Persistence',
+            'validation_weighted_ensemble': 'Validation-weighted ensemble'
+        }
+        selected_method = forecast_results.get('method', 'timesfm')
+        best_recent_method = forecast_results.get('best_recent_method', 'timesfm')
+        validation_horizon_days = forecast_results.get('validation_horizon', 30)
+
+        col_method, col_best, col_window = st.columns(3)
+        col_method.metric("Forecast Method", method_labels.get(selected_method, selected_method))
+        col_best.metric("Best Recent MAE", method_labels.get(best_recent_method, best_recent_method))
+        col_window.metric("Validation Window", f"{validation_horizon_days} days")
+
+        if forecast_results.get('ensemble_weights'):
+            weights_df = pd.DataFrame([
+                {
+                    'Method': method_labels.get(method, method),
+                    'Weight': weight
+                }
+                for method, weight in forecast_results['ensemble_weights'].items()
+            ])
+            st.caption("Ensemble weights are based on inverse recent validation MAE.")
+            st.dataframe(
+                weights_df.style.format({'Weight': '{:.1%}'}),
+                width="stretch",
+                hide_index=True
+            )
         
         fig_fc = go.Figure()
         
@@ -385,7 +431,7 @@ with tab3:
         
         fig_fc.add_trace(go.Scatter(
             x=forecast_dates, y=median_pred,
-            name='TimesFM Median Forecast',
+            name=f"{method_labels.get(selected_method, selected_method)} Forecast",
             line=dict(color='#00F2FE', width=3, dash='dash')
         ))
         
@@ -411,10 +457,37 @@ with tab3:
         )
         
         st.plotly_chart(fig_fc, width="stretch")
+
+        if forecast_results.get('validation_metrics'):
+            st.markdown("<div class='section-title'>Recent Backtest Comparison</div>", unsafe_allow_html=True)
+            metrics_df = pd.DataFrame(forecast_results['validation_metrics'])
+            metrics_df['method'] = metrics_df['method'].map(lambda x: method_labels.get(x, x))
+            metrics_df = metrics_df.rename(columns={
+                'method': 'Method',
+                'mae': 'MAE',
+                'rmse': 'RMSE',
+                'bias': 'Bias',
+                'sum_actual': 'Actual Horizon Sum',
+                'sum_pred': 'Predicted Horizon Sum',
+                'sum_abs_error': 'Horizon Sum Error'
+            })
+            st.dataframe(
+                metrics_df[['Method', 'MAE', 'RMSE', 'Bias', 'Actual Horizon Sum', 'Predicted Horizon Sum', 'Horizon Sum Error']].style.format({
+                    'MAE': '{:.3f}',
+                    'RMSE': '{:.3f}',
+                    'Bias': '{:+.3f}',
+                    'Actual Horizon Sum': '{:.2f}',
+                    'Predicted Horizon Sum': '{:.2f}',
+                    'Horizon Sum Error': '{:.2f}'
+                }),
+                width="stretch",
+                hide_index=True
+            )
         
         st.markdown("<div class='section-title'>Forecast Data Table</div>", unsafe_allow_html=True)
         fc_df = pd.DataFrame({
             'Date': [d.strftime('%Y-%m-%d') for d in forecast_dates],
+            'Method': method_labels.get(selected_method, selected_method),
             'Median Forecast': median_pred,
             'Lower Bound (10th percentile)': lower_10,
             'Upper Bound (90th percentile)': upper_90
